@@ -1,7 +1,8 @@
-module Address where
+module Address
+  ( Address
+  ) where
 
 import Data.Word
-import Data.Bits
 
--- An ARM7 32bit processor and 32bit address space
+-- | 32-bit ARM address space (ARM7-family).
 type Address = Word32
