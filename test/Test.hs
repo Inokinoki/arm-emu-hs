@@ -4,9 +4,12 @@ module Main where
 import Data.Word
 import System.Exit (exitFailure, exitSuccess)
 
+import A64.Core
+import A64.Instr
 import Core
 import Encode
 import Instruction
+import InstructionSet.A64.Instruction
 import InstructionSet.Decode
 import Machine
 import Memory
@@ -58,6 +61,16 @@ tests =
   , ("Thumb BL", testThumbBl)
   , ("ARM to Thumb BX", testInterwork)
   , ("condition EQ", testCondEq)
+  , ("decode A64 MOVZ", testDecodeA64Movz)
+  , ("decode A64 B.EQ", testDecodeA64Beq)
+  , ("A64 mov/add", testA64MovAdd)
+  , ("A64 64-bit add", testA64WideAdd)
+  , ("A64 CMP/B.NE loop", testA64Sum)
+  , ("A64 LDR/STR", testA64LdrStr)
+  , ("A64 MUL", testA64Mul)
+  , ("A64 BL/RET", testA64Bl)
+  , ("A64 B.EQ", testA64Beq)
+  , ("A64 CBZ", testA64Cbz)
   ]
 
 runArm :: [Word32] -> Machine
@@ -283,3 +296,112 @@ testCondEq = do
         , armSwi AL_ 0
         ]
   return $ r m 1 == 9 && r m 2 == 0
+
+runA64 :: [Word32] -> Machine
+runA64 ws = run 10000 (bootA64 0 0x10000 (wordsToBytes ws))
+
+xreg :: Machine -> Int -> Word64
+xreg m n =
+  case cpu64 m of
+    Just c  -> getX c n
+    Nothing -> 0
+
+testDecodeA64Movz :: IO Bool
+testDecodeA64Movz = do
+  let w = a64Movz True 3 0 0x2A
+  return $ case decodeA64 w of
+    A64MovWide Movz True 3 0 0x2A -> True
+    _ -> False
+
+testDecodeA64Beq :: IO Bool
+testDecodeA64Beq = do
+  let w = a64BCond EQ_ 3
+  return $ case decodeA64 w of
+    A64BCond EQ_ 3 -> True
+    _ -> False
+
+testA64MovAdd :: IO Bool
+testA64MovAdd = do
+  let m = runA64
+        [ a64Movz True 0 0 5
+        , a64AddImm True 1 0 7
+        , a64Svc 0
+        ]
+  return $ xreg m 0 == 5 && xreg m 1 == 12 && halt m == HaltedSwi 0
+
+testA64WideAdd :: IO Bool
+testA64WideAdd = do
+  let m = runA64
+        [ a64Movz True 0 0 0xFFFF
+        , a64Movk True 0 1 0xFFFF
+        , a64AddImm True 0 0 1
+        , a64Svc 0
+        ]
+  return $ xreg m 0 == 0x100000000
+
+testA64Sum :: IO Bool
+testA64Sum = do
+  let m = run 10000 (bootA64 0 0x10000 a64SumDemo)
+  return $ xreg m 0 == 55 && xreg m 1 == 0 && halt m == HaltedSwi 0
+
+testA64LdrStr :: IO Bool
+testA64LdrStr = do
+  let m = runA64
+        [ a64Movz True 0 0 0xAB
+        , a64Movz True 1 0 0x80
+        , a64StrOff True 0 1 0
+        , a64Movz True 2 0 0
+        , a64LdrOff True 2 1 0
+        , a64Svc 0
+        ]
+  return $ xreg m 2 == 0xAB
+
+testA64Mul :: IO Bool
+testA64Mul = do
+  let m = runA64
+        [ a64Movz True 1 0 6
+        , a64Movz True 2 0 7
+        , a64Mul True 0 1 2
+        , a64Svc 0
+        ]
+  return $ xreg m 0 == 42
+
+testA64Bl :: IO Bool
+testA64Bl = do
+  let m = runA64
+        [ a64Bl 2
+        , a64Svc 0
+        , a64Movz True 0 0 9
+        , a64Ret 30
+        ]
+  return $ xreg m 0 == 9 && halt m == HaltedSwi 0
+
+-- CMP X0, #1 then B.EQ over the fail path.
+-- Layout: 0 MOVZ, 4 SUBS, 8 B.EQ, 12 MOVZ, 16 SVC 1, 20 MOVZ, 24 SVC 0
+-- B.EQ at 8 with imm19=3 lands at 8 + 3*4 = 20.
+testA64Beq :: IO Bool
+testA64Beq = do
+  let m = runA64
+        [ a64Movz True 0 0 1
+        , a64SubsImm True 31 0 1
+        , a64BCond EQ_ 3
+        , a64Movz True 1 0 7
+        , a64Svc 1
+        , a64Movz True 1 0 9
+        , a64Svc 0
+        ]
+  return $ xreg m 1 == 9 && halt m == HaltedSwi 0
+
+-- CBZ X0 skips the fail path when X0 is zero.
+-- Layout: 0 MOVZ, 4 CBZ, 8 MOVZ, 12 SVC 1, 16 MOVZ, 20 SVC 0
+testA64Cbz :: IO Bool
+testA64Cbz = do
+  let m = runA64
+        [ a64Movz True 0 0 0
+        , a64Cbz True False 0 3
+        , a64Movz True 1 0 7
+        , a64Svc 1
+        , a64Movz True 1 0 9
+        , a64Svc 0
+        ]
+  return $ xreg m 1 == 9 && halt m == HaltedSwi 0

@@ -10,6 +10,8 @@ module Memory
   , write16
   , read32
   , write32
+  , read64
+  , write64
   , loadBytes
   , loadWordsLE
   ) where
@@ -64,6 +66,18 @@ write32 mem addr w =
       m3 = write8 m2 (addr + 2) (fromIntegral (w `shiftR` 16))
       m4 = write8 m3 (addr + 3) (fromIntegral (w `shiftR` 24))
   in m4
+
+read64 :: Memory -> Address -> Word64
+read64 mem addr =
+  let lo = fromIntegral (read32 mem addr) :: Word64
+      hi = fromIntegral (read32 mem (addr + 4)) :: Word64
+  in lo .|. (hi `shiftL` 32)
+
+write64 :: Memory -> Address -> Word64 -> Memory
+write64 mem addr w =
+  write32 (write32 mem addr (fromIntegral w))
+          (addr + 4)
+          (fromIntegral (w `shiftR` 32))
 
 loadBytes :: Memory -> Address -> [Word8] -> Memory
 loadBytes mem addr bytes =

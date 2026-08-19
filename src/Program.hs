@@ -3,6 +3,7 @@ module Program
   ( armSumDemo
   , thumbSumDemo
   , interworkDemo
+  , a64SumDemo
   ) where
 
 import Data.Word
@@ -46,3 +47,15 @@ interworkDemo =
         , thumbSwi 0
         ]
   in arm ++ thumb
+
+-- | Sum 1..10 in A64; result in x0, exits via SVC 0.
+a64SumDemo :: [Word8]
+a64SumDemo = wordsToBytes
+  [ a64Movz True 0 0 0            -- mov x0, #0
+  , a64Movz True 1 0 10           -- mov x1, #10
+  , a64AddReg True 0 0 1          -- add x0, x0, x1
+  , a64SubImm True 1 1 1          -- sub x1, x1, #1
+  , a64SubsImm True 31 1 0        -- cmp x1, #0
+  , a64BCond NE_ (-3)             -- b.ne loop
+  , a64Svc 0
+  ]

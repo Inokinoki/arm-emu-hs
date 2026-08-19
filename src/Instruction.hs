@@ -9,6 +9,7 @@ module Instruction
 
 import Data.Int (Int32)
 import Data.Word
+import A64.Instr
 import Types
 
 -- | Second operand of a data-processing instruction (barrel shifter).
@@ -57,6 +58,7 @@ data Instruction
     -- ^ First half of Thumb BL: LR := PC + sign_extend(offset11)<<12
   | IThumbBlLow Word32
     -- ^ Second half of Thumb BL: PC := LR + (offset11<<1); LR := next|1
+  | IA64 A64Instr
   | IUndefined Word32
   deriving (Eq, Show)
 
@@ -64,6 +66,7 @@ data Instruction
 data Encoded
   = EncodedARM Word32
   | EncodedThumb Word16
+  | EncodedA64 Word32
   deriving (Eq, Show)
 
 prettyInstruction :: Instruction -> String
@@ -112,6 +115,8 @@ prettyInstruction ins = case ins of
     "BLH #" ++ show off
   IThumbBlLow off ->
     "BLL #" ++ show off
+  IA64 i ->
+    prettyA64 i
   IUndefined w ->
     "UND #" ++ show w
   where
@@ -126,6 +131,7 @@ prettyInstruction ins = case ins of
       SzHalf       -> "H"
       SzSignedByte -> "SB"
       SzSignedHalf -> "SH"
+      SzDWord      -> "D"
 
 prettyOp2 :: Operand2 -> String
 prettyOp2 (OpImm imm _) = "#" ++ show imm

@@ -1,12 +1,12 @@
 cabal-version:       1.12
 name:                arm-emulator
-version:             0.2.0.0
-synopsis:            An ARM emulator in Haskell with ARM and Thumb instruction sets
+version:             0.3.0.0
+synopsis:            An ARM emulator in Haskell with A32, Thumb, and A64
 description:
-  A functional ARM7-family emulator that decodes and executes the 32-bit ARM
-  (A32) instruction set and the 16-bit Thumb instruction set.  The current
-  instruction set is selected by CPSR.T, with BX/BLX used for interworking.
-  ARMv4T (ARM7TDMI) and ARMv5TE profiles are supported.
+  A functional ARM emulator that decodes and executes the 32-bit ARM
+  (A32) instruction set, the 16-bit Thumb instruction set, and the
+  64-bit AArch64 (A64) instruction set.  A32/Thumb are selected by
+  CPSR.T with BX/BLX interworking.  A64 uses a separate 64-bit core.
 bug-reports:         https://github.com/Inokinoki/arm-emu-hs/issues
 build-type:          Simple
 extra-source-files:  CHANGELOG.md, README.md
@@ -17,6 +17,9 @@ library
   exposed-modules:     Address
                      , Bits
                      , Core
+                     , A64.Core
+                     , A64.Execute
+                     , A64.Instr
                      , Encode
                      , ExceptionTable
                      , Execute
@@ -25,6 +28,7 @@ library
                      , InstructionSet.Instruction
                      , InstructionSet.Thumb.Instruction
                      , InstructionSet.ARM.Instruction
+                     , InstructionSet.A64.Instruction
                      , Machine
                      , Memory
                      , Program

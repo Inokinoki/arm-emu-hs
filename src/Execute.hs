@@ -55,12 +55,14 @@ stepInstruction profile cpu mem ins
           target = getReg cpu 14 + (off `shiftL` 1)
           cpu'   = setReg cpu 14 (next .|. 1)
       in (writePC cpu' target, mem, Running)
+    go (IA64 _) = (cpu, mem, UndefinedInstruction 0)
     go (IUndefined w) = (cpu, mem, UndefinedInstruction w)
 
 needsCond :: Instruction -> Bool
 needsCond IThumbBlHigh{} = False
 needsCond IThumbBlLow{}  = False
 needsCond IBlxImm{}      = False
+needsCond IA64{}         = False
 needsCond IUndefined{}   = False
 needsCond _              = True
 
@@ -278,6 +280,7 @@ transfer profile cpu mem load sz addr rd
             SzHalf       -> fromIntegral (read16 mem (addr .&. complement 1))
             SzSignedByte -> signExt 8 (fromIntegral (read8 mem addr))
             SzSignedHalf -> signExt 16 (fromIntegral (read16 mem (addr .&. complement 1)))
+            SzDWord      -> fromIntegral (read32 mem addr)
           cpu' = if rd == 15
                    then if profile == ARMv5TE
                           then writePCInterwork cpu val
@@ -292,6 +295,7 @@ transfer profile cpu mem load sz addr rd
             SzSignedByte -> write8 mem addr (fromIntegral src)
             SzSignedHalf -> write16 mem (addr .&. complement 1) (fromIntegral src)
             SzWord       -> write32 mem addr src
+            SzDWord      -> write32 mem addr src
       in (cpu, mem')
 
 ldrWord :: Memory -> Word32 -> Word32

@@ -35,6 +35,26 @@ module Encode
   , thumbPop
   , thumbSwi
   , thumbBl
+  , a64Movz
+  , a64Movk
+  , a64Movn
+  , a64AddImm
+  , a64SubImm
+  , a64SubsImm
+  , a64AddReg
+  , a64SubReg
+  , a64OrrReg
+  , a64B
+  , a64Bl
+  , a64BCond
+  , a64Ret
+  , a64Br
+  , a64Blr
+  , a64Svc
+  , a64LdrOff
+  , a64StrOff
+  , a64Mul
+  , a64Cbz
   , wordsToBytes
   , halfsToBytes
   ) where
@@ -289,3 +309,131 @@ halfsToBytes = concatMap halfBytes
 
 halfBytes :: Word16 -> [Word8]
 halfBytes w = [fromIntegral w, fromIntegral (w `shiftR` 8)]
+
+-- A64 --------------------------------------------------------------------
+
+sfBit :: Bool -> Word32
+sfBit True  = bit 31
+sfBit False = 0
+
+a64Movz :: Bool -> Int -> Int -> Word16 -> Word32
+a64Movz sf rd hw imm =
+  sfBit sf .|. 0x52800000
+    .|. (fromIntegral hw .&. 3) `shiftL` 21
+    .|. fromIntegral imm `shiftL` 5
+    .|. fromIntegral rd
+
+a64Movk :: Bool -> Int -> Int -> Word16 -> Word32
+a64Movk sf rd hw imm =
+  sfBit sf .|. 0x72800000
+    .|. (fromIntegral hw .&. 3) `shiftL` 21
+    .|. fromIntegral imm `shiftL` 5
+    .|. fromIntegral rd
+
+a64Movn :: Bool -> Int -> Int -> Word16 -> Word32
+a64Movn sf rd hw imm =
+  sfBit sf .|. 0x12800000
+    .|. (fromIntegral hw .&. 3) `shiftL` 21
+    .|. fromIntegral imm `shiftL` 5
+    .|. fromIntegral rd
+
+a64AddImm :: Bool -> Int -> Int -> Word32 -> Word32
+a64AddImm sf rd rn imm =
+  sfBit sf .|. 0x11000000
+    .|. (imm .&. 0xFFF) `shiftL` 10
+    .|. fromIntegral rn `shiftL` 5
+    .|. fromIntegral rd
+
+a64SubImm :: Bool -> Int -> Int -> Word32 -> Word32
+a64SubImm sf rd rn imm =
+  sfBit sf .|. 0x51000000
+    .|. (imm .&. 0xFFF) `shiftL` 10
+    .|. fromIntegral rn `shiftL` 5
+    .|. fromIntegral rd
+
+-- | SUBS (including CMP when rd = 31).
+a64SubsImm :: Bool -> Int -> Int -> Word32 -> Word32
+a64SubsImm sf rd rn imm =
+  sfBit sf .|. 0x71000000
+    .|. (imm .&. 0xFFF) `shiftL` 10
+    .|. fromIntegral rn `shiftL` 5
+    .|. fromIntegral rd
+
+a64AddReg :: Bool -> Int -> Int -> Int -> Word32
+a64AddReg sf rd rn rm =
+  sfBit sf .|. 0x0B000000
+    .|. fromIntegral rm `shiftL` 16
+    .|. fromIntegral rn `shiftL` 5
+    .|. fromIntegral rd
+
+a64SubReg :: Bool -> Int -> Int -> Int -> Word32
+a64SubReg sf rd rn rm =
+  sfBit sf .|. 0x4B000000
+    .|. fromIntegral rm `shiftL` 16
+    .|. fromIntegral rn `shiftL` 5
+    .|. fromIntegral rd
+
+-- | ORR Xd, Xn, Xm.  MOV Xd, Xm is ORR Xd, XZR, Xm (rn = 31).
+a64OrrReg :: Bool -> Int -> Int -> Int -> Word32
+a64OrrReg sf rd rn rm =
+  sfBit sf .|. 0x2A000000
+    .|. fromIntegral rm `shiftL` 16
+    .|. fromIntegral rn `shiftL` 5
+    .|. fromIntegral rd
+
+a64B :: Int -> Word32
+a64B off = 0x14000000 .|. (fromIntegral off .&. 0x03FFFFFF)
+
+a64Bl :: Int -> Word32
+a64Bl off = 0x94000000 .|. (fromIntegral off .&. 0x03FFFFFF)
+
+a64BCond :: Condition -> Int -> Word32
+a64BCond cond off =
+  0x54000000
+    .|. (fromIntegral off .&. 0x7FFFF) `shiftL` 5
+    .|. fromIntegral (fromEnum cond)
+
+a64Ret :: Int -> Word32
+a64Ret rn = 0xD65F0000 .|. fromIntegral rn `shiftL` 5
+
+a64Br :: Int -> Word32
+a64Br rn = 0xD61F0000 .|. fromIntegral rn `shiftL` 5
+
+a64Blr :: Int -> Word32
+a64Blr rn = 0xD63F0000 .|. fromIntegral rn `shiftL` 5
+
+a64Svc :: Word16 -> Word32
+a64Svc n = 0xD4000001 .|. fromIntegral n `shiftL` 5
+
+-- | LDR/STR unsigned offset.  @scale@ is log2(size): 2 for W, 3 for X.
+a64LdrOff :: Bool -> Int -> Int -> Word32 -> Word32
+a64LdrOff sf rt rn imm =
+  let size = if sf then 3 else 2 :: Word32
+      scaled = imm `shiftR` fromIntegral size
+  in (size `shiftL` 30) .|. 0x39400000
+       .|. (scaled .&. 0xFFF) `shiftL` 10
+       .|. fromIntegral rn `shiftL` 5
+       .|. fromIntegral rt
+
+a64StrOff :: Bool -> Int -> Int -> Word32 -> Word32
+a64StrOff sf rt rn imm =
+  let size = if sf then 3 else 2 :: Word32
+      scaled = imm `shiftR` fromIntegral size
+  in (size `shiftL` 30) .|. 0x39000000
+       .|. (scaled .&. 0xFFF) `shiftL` 10
+       .|. fromIntegral rn `shiftL` 5
+       .|. fromIntegral rt
+
+a64Mul :: Bool -> Int -> Int -> Int -> Word32
+a64Mul sf rd rn rm =
+  sfBit sf .|. 0x1B007C00
+    .|. fromIntegral rm `shiftL` 16
+    .|. fromIntegral rn `shiftL` 5
+    .|. fromIntegral rd
+
+a64Cbz :: Bool -> Bool -> Int -> Int -> Word32
+a64Cbz sf nz rt off =
+  sfBit sf .|. 0x34000000
+    .|. (if nz then bit 24 else 0)
+    .|. (fromIntegral off .&. 0x7FFFF) `shiftL` 5
+    .|. fromIntegral rt

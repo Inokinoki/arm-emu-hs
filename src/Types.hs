@@ -22,13 +22,13 @@ module Types
 import Data.Bits ((.&.))
 import Data.Word
 
--- | Instruction set currently selected by CPSR.T.
-data Isa = ArmIsa | ThumbIsa
+-- | Instruction set currently selected by CPSR.T (A32/Thumb) or AArch64.
+data Isa = ArmIsa | ThumbIsa | A64Isa
   deriving (Eq, Show)
 
 -- | Architectural profile.  ARMv4T is ARM7TDMI; ARMv5TE adds BLX/CLZ
--- and interworking on loads to R15.
-data ArchProfile = ARMv4T | ARMv5TE
+-- and interworking on loads to R15.  AArch64 is the 64-bit A64 ISA.
+data ArchProfile = ARMv4T | ARMv5TE | AArch64
   deriving (Eq, Show)
 
 data CpuMode
@@ -60,6 +60,7 @@ data MemSize
   | SzWord
   | SzSignedByte
   | SzSignedHalf
+  | SzDWord
   deriving (Eq, Show)
 
 data HaltReason

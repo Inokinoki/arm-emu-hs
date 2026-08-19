@@ -1,5 +1,14 @@
 # Revision history for arm-emulator
 
+## 0.3.0.0 -- 2026-08-19
+
+* AArch64 (A64) integer subset: 64-bit GPRs (X0–X30, SP, PC, NZCV),
+  MOVZ/MOVN/MOVK, ADD/SUB (imm and shifted register) with flags,
+  logical ops, variable shifts, MADD/MUL, B/BL/B.cond/BR/BLR/RET,
+  CBZ/CBNZ, LDR/STR (W/X unsigned offset), and SVC.
+* Separate A64 core (not selected by CPSR.T). CLI `--a64-demo` sums
+  1..10 into x0; `--a64` loads a raw little-endian A64 image.
+
 ## 0.2.0.0 -- 2026-08-19
 
 * Working fetch–decode–execute core for ARM (A32) and Thumb (T16).
