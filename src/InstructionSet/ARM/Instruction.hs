@@ -1,96 +1,260 @@
-module InstructionSet.ARM.Instruction where
+-- | ARM (A32) instruction decoder for ARMv4T / ARMv5TE encodings.
+module InstructionSet.ARM.Instruction
+  ( decodeARM
+  , decodeDataProcessing
+  , decodeLoadStoreWithOffset
+  , decodeLoadStoreMultiple
+  , decodeLoadStoreMisc
+  , decodeBranch
+  , decodeBranchExchange
+  , decodeMultiplyAccumulate
+  , decodeMSRImmediate
+  , decodeMSRRegister
+  , decodeMRS
+  ) where
 
 import Data.Bits
-import Numeric
 import Data.Word
 
+import Bits
 import Instruction
+import Types
 
-import InstructionSet.Instruction
+decodeARM :: Word32 -> Instruction
+decodeARM w
+  | bitField w 31 28 == 0xF = decodeUnconditional w
+  | otherwise =
+      let cond = decodeCondition (bitField w 31 28)
+      in case bitField w 27 25 of
+           0x0 -> decodeGroup00 w cond
+           0x1 -> decodeGroup001 w cond
+           0x2 -> decodeLoadStoreImm w cond
+           0x3 -> decodeLoadStoreReg w cond
+           0x4 -> decodeLoadStoreMultiple w
+           0x5 -> decodeBranch w
+           0x7 | testBit w 24 -> ISwi cond (bitField w 23 0)
+           _   -> IUndefined w
 
--- Debug purpose, wait to be replaced
--- type Instruction = [Char]
+decodeUnconditional :: Word32 -> Instruction
+decodeUnconditional w
+  | bitField w 27 25 == 0x5 =
+      IBlxImm (signExtend 24 (bitField w 23 0)) (testBit w 24)
+  | otherwise = IUndefined w
 
--- ARM ISA format:
---                          Format  |31 |30 |29 |28 |27 |26 |25 |24 |23 |22 |21 |20 |19 |18 |17 |16 |15 |14 |13 |12 |11 |10 | 9 | 8 | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
---  Data Processing Immediate shift:|    cond[1]    | 0 | 0 | 0 |     opcode    | S |       Rn      |       Rd      |    shift amount   | shift | 0 |       Rm      |
---  Data Processing register shift: |    cond[1]    | 0 | 0 | 0 |     opcode    | S |       Rn      |       Rd      |       Rs      | 0 | shift | 1 |       Rm      |
---  Data Processing Immediat:       |    cond[1]    | 0 | 0 | 1 |     opcode    | S |       Rn      |       Rd      |     Rotate    |           Immediate           |
-decodeDataProcessing :: Word32 -> Maybe Instruction
-decodeDataProcessing x
-    | x .&. 0x0E000000 == 0x00000000 = Nothing
-    | x .&. 0x0E000000 == 0x02000000 = Nothing
-    | otherwise = error $ "Undefined ARM Data Processing instruction: " ++ showHex x ""
+decodeGroup00 :: Word32 -> Condition -> Instruction
+decodeGroup00 w cond
+  | bitField w 7 4 == 0x9 && bitField w 27 24 == 0 && not (testBit w 23) =
+      decodeMultiplyAccumulate w
+  | bitField w 7 4 == 0x9 && bitField w 27 23 == 0x1 =
+      decodeMultiplyAccumulate w
+  | bitField w 7 4 == 0x9 && bitField w 27 23 == 0x2 && bitField w 21 20 == 0 =
+      decodeSwp w cond
+  | testBit w 7 && testBit w 4 =
+      decodeLoadStoreMisc w
+  | bitField w 27 23 == 0x2 && not (testBit w 20) =
+      decodeMisc w cond
+  | otherwise =
+      decodeDataProcessing w
 
---                          Format  |31 |30 |29 |28 |27 |26 |25 |24 |23 |22 |21 |20 |19 |18 |17 |16 |15 |14 |13 |12 |11 |10 | 9 | 8 | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
---  Load/Store Immediate Offset:    |    cond[1]    | 0 | 1 | 0 | P | U | B | W | L |       Rn      |       Rd      |                  Immediate                    |
---  Load/Store Register Offset:     |    cond[1]    | 0 | 1 | 1 |     opcode    | S |       Rn      |       Rd      |    shift amount   | shift | 0 |       Rm      |
-decodeLoadStoreWithOffset :: Word32 -> Maybe Instruction
-decodeLoadStoreWithOffset x
-    | x .&. 0x0E000000 == 0x04000000 = Nothing
-    | x .&. 0x0E000000 == 0x06000000 = Nothing
-    | otherwise = error $ "Undefined ARM Load/Store instruction: " ++ showHex x ""
+decodeGroup001 :: Word32 -> Condition -> Instruction
+decodeGroup001 w _cond
+  | bitField w 27 23 == 0x6 && testBit w 21 && not (testBit w 20) =
+      decodeMSRImmediate w
+  | otherwise = decodeDataProcessing w
 
---                          Format  |31 |30 |29 |28 |27 |26 |25 |24 |23 |22 |21 |20 |19 |18 |17 |16 |15 |14 |13 |12 |11 |10 | 9 | 8 | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
---  Load/Store Multiple:            |    cond[1]    | 1 | 0 | 0 | P | U | B | W | L |       Rn      |                      Register List                            |
-decodeLoadStoreMultiple :: Word32 -> Maybe Instruction
-decodeLoadStoreMultiple x
-    | x .&. 0x0E000000 == 0x08000000 = Nothing
-    | otherwise = error $ "Undefined ARM Load/Store Multiple instruction: " ++ showHex x ""
+decodeSwp :: Word32 -> Condition -> Instruction
+decodeSwp w cond =
+  let byte = testBit w 22
+      rn   = fromIntegral (bitField w 19 16)
+      rd   = fromIntegral (bitField w 15 12)
+      rm   = fromIntegral (bitField w 3 0)
+  in ISwp cond byte rd rn rm
 
---                          Format  |31 |30 |29 |28 |27 |26 |25 |24 |23 |22 |21 |20 |19 |18 |17 |16 |15 |14 |13 |12 |11 |10 | 9 | 8 | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
---  Load/Store half word offset:    |    cond[1]    | 0 | 0 | 0 | P | U | B | W | L |       Rn      |       Rd      | SBZ/HiOffset  | 1   0   1   1 |  Rm/LoOffset  |
---  Load/Store two words offset:    |    cond[1]    | 0 | 0 | 0 | P | U | B | W | 0 |       Rn      |       Rd      | SBZ/HiOffset  | 1   1 | S | 1 |  Rm/LoOffset  |
---  Load/Store signed/byte offset:  |    cond[1]    | 0 | 0 | 0 | P | U | B | W | 1 |       Rn      |       Rd      | SBZ/HiOffset  | 1   1 | H | 1 |  Rm/LoOffset  |
-decodeLoadStoreMisc :: Word32 -> Maybe Instruction
-decodeLoadStoreMisc x
-    | x .&. 0x0E0000F0 == 0x000000B0  = Nothing
-    | x .&. 0x0E1000D0 == 0x000000D0  = Nothing
-    | x .&. 0x0E1000D0 == 0x001000D0  = Nothing
-    | otherwise = error $ "Undefined ARM Load/Store Misc instruction: " ++ showHex x ""
+decodeMisc :: Word32 -> Condition -> Instruction
+decodeMisc w cond
+  | bitField w 27 20 == 0x12 && bitField w 7 4 == 0x1 =
+      decodeBranchExchange w
+  | bitField w 27 20 == 0x12 && bitField w 7 4 == 0x3 =
+      IBlxReg cond (fromIntegral (bitField w 3 0))
+  | bitField w 27 20 == 0x16 && bitField w 7 4 == 0x1 =
+      IClz cond (fromIntegral (bitField w 15 12)) (fromIntegral (bitField w 3 0))
+  | bitField w 27 23 == 0x2 && bitField w 21 20 == 0 && bitField w 7 4 == 0 =
+      decodeMRS w
+  | bitField w 27 23 == 0x2 && testBit w 21 && not (testBit w 20) =
+      decodeMSRRegister w
+  | otherwise = IUndefined w
 
---                          Format  |31 |30 |29 |28 |27 |26 |25 |24 |23 |22 |21 |20 |19 |18 |17 |16 |15 |14 |13 |12 |11 |10 | 9 | 8 | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
---  Branch and branch with link:    |    cond[1]    | 1 | 0 | 1 | L |                                        24-bit Offset                                          |
---  Branch with link and to Thumb:  | 1   1   1   1 | 1 | 0 | 1 | H |                                        24-bit Offset                                          |
-decodeBranch :: Word32 -> Maybe Instruction
-decodeBranch x
-    | x .&. 0x0E0000D0 == 0x0A000000  = Nothing
-    | x .&. 0xFE0000D0 == 0xFA000000  = Nothing
-    | otherwise = error $ "Undefined ARM Branch instruction: " ++ showHex x ""
+decodeOperand2 :: Word32 -> Operand2
+decodeOperand2 w
+  | testBit w 25 =
+      let rot  = fromIntegral (bitField w 11 8) :: Int
+          imm8 = bitField w 7 0
+          val  = imm8 `rotateR` (rot * 2)
+          carry
+            | rot == 0  = Nothing
+            | otherwise = Just (testBit val 31)
+      in OpImm val carry
+  | testBit w 4 =
+      let rs = fromIntegral (bitField w 11 8)
+          sh = shiftKind (bitField w 6 5)
+          rm = fromIntegral (bitField w 3 0)
+      in OpRegReg rm sh rs
+  | otherwise =
+      let amt = fromIntegral (bitField w 11 7)
+          sh  = shiftKind (bitField w 6 5)
+          rm  = fromIntegral (bitField w 3 0)
+      in OpRegImm rm sh amt
 
---                          Format  |31 |30 |29 |28 |27 |26 |25 |24 |23 |22 |21 |20 |19 |18 |17 |16 |15 |14 |13 |12 |11 |10 | 9 | 8 | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
---  Branch and to Thumb:            |    cond[1]    | 0   0   0   1   0 | 0   1 | 0 |      SBO      |      SBO      |      SBO      | 0   0   0   1 |       Rm      |
-decodeBranchExchange :: Word32 -> Maybe Instruction
-decodeBranchExchange x
-    | x .&. 0x0FF000F0 == 0x01200010  = Nothing
-    | otherwise = error $ "Undefined ARM Branch Exchange instruction: " ++ showHex x ""
+shiftKind :: Word32 -> ShiftKind
+shiftKind 0 = LSL
+shiftKind 1 = LSR
+shiftKind 2 = ASR
+shiftKind _ = ROR
 
---                          Format  |31 |30 |29 |28 |27 |26 |25 |24 |23 |22 |21 |20 |19 |18 |17 |16 |15 |14 |13 |12 |11 |10 | 9 | 8 | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
---  Multiply (accumulate):          |    cond[1]    | 0   0   0   0 | 0   0 | A | S |       Rd      |       Rn      |       Rs      | 1   0   0   1 |       Rm      |
---  Multiply (accumulate) long:     |    cond[1]    | 0   0   0   0 | 1 | U | A | S |       Rd      |       Rn      |       Rs      | 1   0   0   1 |       Rm      |
-decodeMultiplyAccumulate :: Word32 -> Maybe Instruction
-decodeMultiplyAccumulate x
-    | x .&. 0x0FC000F0 == 0x00000090  = Nothing
-    | x .&. 0x0F8000F0 == 0x00800090  = Nothing
-    | otherwise = error $ "Undefined ARM Multiply Accumulate instruction: " ++ showHex x ""
+decodeDataProcessing :: Word32 -> Instruction
+decodeDataProcessing w =
+  let cond = decodeCondition (bitField w 31 28)
+      op   = aluFromOpcode (bitField w 24 21)
+      s    = testBit w 20
+      rn   = fromIntegral (bitField w 19 16)
+      rd   = fromIntegral (bitField w 15 12)
+      op2  = decodeOperand2 w
+  in IAlu cond op s rn rd op2
 
---                          Format  |31 |30 |29 |28 |27 |26 |25 |24 |23 |22 |21 |20 |19 |18 |17 |16 |15 |14 |13 |12 |11 |10 | 9 | 8 | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
---  Move Immediate to status reg:   |    cond[1]    | 0   0   1 | 1   0 | R | 1   0 |      Mask     |      SBO      |     rotate    |           Immediate           |
-decodeMSRImmediate :: Word32 -> Maybe Instruction
-decodeMSRImmediate x
-    | x .&. 0x0FB00000 == 0x03200000  = Nothing
-    | otherwise = error $ "Undefined ARM MSR immediate instruction: " ++ showHex x ""
+decodeLoadStoreImm :: Word32 -> Condition -> Instruction
+decodeLoadStoreImm w cond =
+  let p    = testBit w 24
+      u    = testBit w 23
+      b    = testBit w 22
+      ww   = testBit w 21
+      l    = testBit w 20
+      rn   = fromIntegral (bitField w 19 16)
+      rd   = fromIntegral (bitField w 15 12)
+      imm  = bitField w 11 0
+      idx  = if p then PreIndex else PostIndex
+      sz   = if b then SzByte else SzWord
+  in IMem cond l sz idx u (ww || not p) rn rd (OpImm imm Nothing)
 
---                          Format  |31 |30 |29 |28 |27 |26 |25 |24 |23 |22 |21 |20 |19 |18 |17 |16 |15 |14 |13 |12 |11 |10 | 9 | 8 | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
---  Move reg to status reg:         |    cond[1]    | 0   0   0   1   0 | R | 1 | 0 |      Mask     |      SBO      |      SBZ      | 0   0   0   0 |       Rm      |
-decodeMSRRegister :: Word32 -> Maybe Instruction
-decodeMSRRegister x
-    | x .&. 0x0FB000F0 == 0x01200000  = Nothing
-    | otherwise = error $ "Undefined ARM MSR reg instruction: " ++ showHex x ""
+decodeLoadStoreReg :: Word32 -> Condition -> Instruction
+decodeLoadStoreReg w cond
+  | testBit w 4 = IUndefined w
+  | otherwise =
+      let p   = testBit w 24
+          u   = testBit w 23
+          b   = testBit w 22
+          ww  = testBit w 21
+          l   = testBit w 20
+          rn  = fromIntegral (bitField w 19 16)
+          rd  = fromIntegral (bitField w 15 12)
+          amt = fromIntegral (bitField w 11 7)
+          sh  = shiftKind (bitField w 6 5)
+          rm  = fromIntegral (bitField w 3 0)
+          idx = if p then PreIndex else PostIndex
+          sz  = if b then SzByte else SzWord
+      in IMem cond l sz idx u (ww || not p) rn rd (OpRegImm rm sh amt)
 
---                          Format  |31 |30 |29 |28 |27 |26 |25 |24 |23 |22 |21 |20 |19 |18 |17 |16 |15 |14 |13 |12 |11 |10 | 9 | 8 | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
---  Move status reg to reg:         |    cond[1]    | 0   0   0   1   0 | R | 0 | 0 |      SBO      |       Rd      |      SBZ      | 0   0   0   0 |      SBZ      |
-decodeMRS :: Word32 -> Maybe Instruction
-decodeMRS x
-    | x .&. 0x0FB000F0 == 0x01000000  = Nothing
-    | otherwise = error $ "Undefined ARM MRS instruction: " ++ showHex x ""
+decodeLoadStoreWithOffset :: Word32 -> Instruction
+decodeLoadStoreWithOffset w =
+  let cond = decodeCondition (bitField w 31 28)
+  in if testBit w 25
+       then decodeLoadStoreReg w cond
+       else decodeLoadStoreImm w cond
+
+decodeLoadStoreMultiple :: Word32 -> Instruction
+decodeLoadStoreMultiple w =
+  let cond = decodeCondition (bitField w 31 28)
+      p    = testBit w 24
+      u    = testBit w 23
+      s    = testBit w 22
+      ww   = testBit w 21
+      l    = testBit w 20
+      rn   = fromIntegral (bitField w 19 16)
+      list = fromIntegral (bitField w 15 0)
+  in IBlock cond p u s ww l rn list
+
+decodeLoadStoreMisc :: Word32 -> Instruction
+decodeLoadStoreMisc w =
+  let cond = decodeCondition (bitField w 31 28)
+      p    = testBit w 24
+      u    = testBit w 23
+      i    = testBit w 22
+      ww   = testBit w 21
+      l    = testBit w 20
+      rn   = fromIntegral (bitField w 19 16)
+      rd   = fromIntegral (bitField w 15 12)
+      sBit = testBit w 6
+      hBit = testBit w 5
+      idx  = if p then PreIndex else PostIndex
+      off  = if i
+               then OpImm ((bitField w 11 8 `shiftL` 4) .|. bitField w 3 0) Nothing
+               else OpRegImm (fromIntegral (bitField w 3 0)) LSL 0
+      sz   = case (sBit, hBit, l) of
+               (False, True,  True)  -> SzHalf
+               (False, True,  False) -> SzHalf
+               (True,  False, True)  -> SzSignedByte
+               (True,  True,  True)  -> SzSignedHalf
+               _                     -> SzHalf
+      load = case (sBit, hBit, l) of
+               (False, True, False) -> False
+               _                    -> True
+  in IMem cond load sz idx u (ww || not p) rn rd off
+
+decodeBranch :: Word32 -> Instruction
+decodeBranch w =
+  let cond = decodeCondition (bitField w 31 28)
+      link = testBit w 24
+      off  = signExtend 24 (bitField w 23 0)
+  in IBranch cond link off
+
+decodeBranchExchange :: Word32 -> Instruction
+decodeBranchExchange w =
+  let cond = decodeCondition (bitField w 31 28)
+      rm   = fromIntegral (bitField w 3 0)
+  in IBx cond rm
+
+decodeMultiplyAccumulate :: Word32 -> Instruction
+decodeMultiplyAccumulate w
+  | not (testBit w 23) =
+      let cond = decodeCondition (bitField w 31 28)
+          acc  = testBit w 21
+          s    = testBit w 20
+          rd   = fromIntegral (bitField w 19 16)
+          rn   = fromIntegral (bitField w 15 12)
+          rs   = fromIntegral (bitField w 11 8)
+          rm   = fromIntegral (bitField w 3 0)
+      in IMul cond acc s rd rn rs rm
+  | otherwise =
+      let cond = decodeCondition (bitField w 31 28)
+          sg   = testBit w 22
+          acc  = testBit w 21
+          s    = testBit w 20
+          rdHi = fromIntegral (bitField w 19 16)
+          rdLo = fromIntegral (bitField w 15 12)
+          rs   = fromIntegral (bitField w 11 8)
+          rm   = fromIntegral (bitField w 3 0)
+      in IMulLong cond sg acc s rdHi rdLo rs rm
+
+decodeMSRImmediate :: Word32 -> Instruction
+decodeMSRImmediate w =
+  let cond = decodeCondition (bitField w 31 28)
+      spsr = testBit w 22
+      mask = fromIntegral (bitField w 19 16)
+      rot  = fromIntegral (bitField w 11 8) :: Int
+      imm8 = bitField w 7 0
+      val  = imm8 `rotateR` (rot * 2)
+  in IMsr cond spsr mask (OpImm val Nothing)
+
+decodeMSRRegister :: Word32 -> Instruction
+decodeMSRRegister w =
+  let cond = decodeCondition (bitField w 31 28)
+      spsr = testBit w 22
+      mask = fromIntegral (bitField w 19 16)
+      rm   = fromIntegral (bitField w 3 0)
+  in IMsr cond spsr mask (OpRegImm rm LSL 0)
+
+decodeMRS :: Word32 -> Instruction
+decodeMRS w =
+  let cond = decodeCondition (bitField w 31 28)
+      spsr = testBit w 22
+      rd   = fromIntegral (bitField w 15 12)
+  in IMrs cond spsr rd
